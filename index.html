@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Tamagotchi AWS – Zoom Dial</title>
+<style>
+  :root { --lcd:#fff1f5; --ink:#5b3a55; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-monospace, Menlo, monospace; background:linear-gradient(#ffe9f3,#e9e0ff); color:#5b3a55;
+         display:flex; flex-direction:column; align-items:center; padding:24px 12px 40px; min-height:100vh; }
+  h1 { font-size:14px; letter-spacing:2px; opacity:.7; color:#b4488a; margin:0 0 12px; }
+
+  /* ---------- egg ---------- */
+  .egg-wrap { position:relative; width:380px; height:470px; margin-right:60px; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .egg { position:absolute; inset:0; border-radius:50% 50% 50% 50% / 58% 58% 42% 42%;
+         background:radial-gradient(circle at 35% 25%, #ffe3f0, #ffb3d4 40%, #ff8fbf);
+         box-shadow: inset -12px -18px 30px rgba(190,60,130,.35), inset 8px 8px 18px rgba(255,255,255,.5), 0 20px 40px rgba(180,72,138,.35); }
+  .egg-wrap.bonk { animation: bonk .22s linear; }
+  @keyframes bonk { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-7px)} 40%{transform:translateX(6px)}
+                    60%{transform:translateX(-4px)} 80%{transform:translateX(3px)} }
+  .screen-bezel { position:absolute; left:50%; top:62px; transform:translateX(-50%); width:312px; height:312px;
+                  background:#fff8fc; border-radius:26px; padding:12px; box-shadow: inset 0 3px 8px rgba(180,72,138,.45); }
+  .screen { position:relative; width:288px; height:288px; background:var(--lcd); border-radius:12px; overflow:hidden; box-shadow: inset 0 0 0 2px #ffd0e4; }
+  canvas { width:288px; height:288px; image-rendering: pixelated; display:block; }
+  .dots { position:absolute; right:5px; top:50%; transform:translateY(-50%); display:flex; flex-direction:column; gap:7px; pointer-events:none; }
+  .dots i { width:7px; height:7px; border:1.5px solid var(--ink); background:transparent; display:block; border-radius:50%; box-shadow:0 0 0 1.5px var(--lcd); }
+  .dots i.on { background:#ff7fa8; border-color:var(--ink); }
+  .icons { position:absolute; left:0; right:0; bottom:4px; display:flex; justify-content:center; gap:4px; transition:opacity .1s; }
+  .icons.hide { opacity:0; pointer-events:none; }
+  .icons button { width:38px; height:38px; font-size:20px; background:rgba(91,58,85,.15); border:2px solid var(--ink);
+                  border-radius:6px; cursor:pointer; padding:0; line-height:1; }
+  .icons button:hover, .icons button:focus-visible { background:rgba(91,58,85,.4); outline:none; }
+  .menu { position:absolute; inset:0; background:rgba(255,241,245,.97); color:var(--ink); padding:14px; display:none; flex-direction:column; gap:8px; }
+  .menu.open { display:flex; }
+  .menu h2 { margin:0 0 4px; font-size:14px; }
+  .menu button { font:inherit; font-size:13px; padding:8px; background:transparent; border:2px solid var(--ink); color:var(--ink); cursor:pointer; text-align:left; }
+  .menu button:hover, .menu button:focus-visible { background:var(--ink); color:var(--lcd); outline:none; }
+  .menu label { font-size:12px; display:flex; gap:6px; align-items:center; }
+
+  /* ---------- dial ---------- */
+  .dial { position:absolute; right:-52px; top:190px; width:104px; height:104px; touch-action:none; }
+  .dial svg { width:100%; height:100%; overflow:visible; filter: drop-shadow(0 4px 5px rgba(0,0,0,.5)); }
+  #dialRot { transition: transform .12s ease-out; transform-origin:52px 52px; cursor:grab; }
+  #dialRot.dragging { transition:none; cursor:grabbing; }
+  .dial.disabled #dialRot { opacity:.55; }
+  .dial.wiggle #dialRot { animation: wiggle .2s linear; }
+  @keyframes wiggle { 0%,100%{translate:0} 25%{translate:-3px 0} 75%{translate:3px 0} }
+  #hub { cursor:pointer; }
+  #hubRing { stroke-dasharray: 88; stroke-dashoffset:88; }
+  #hubRing.press { stroke-dashoffset:0; transition: stroke-dashoffset .5s linear; }
+
+  /* ---------- panel ---------- */
+  .panel { width:380px; max-height:190px; overflow-y:auto; margin-top:18px; margin-right:60px; background:#fff; border-radius:16px; box-shadow:0 6px 16px rgba(180,72,138,.2);
+           padding:12px 14px; font-size:13px; line-height:1.5; overscroll-behavior:contain; }
+  .panel h3 { margin:0 0 6px; font-size:13px; color:#d6559b; }
+  .panel .q button { display:block; width:100%; margin:5px 0; padding:7px 9px; font:inherit; text-align:left; cursor:pointer;
+                     background:#fff0f7; color:#5b3a55; border:1px solid #ffb3d4; border-radius:10px; }
+  .panel .q button:hover { background:#ffdbeb; }
+  .panel .q button.ok { background:#bfeccf; } .panel .q button.bad { background:#ffc2c9; } .panel .q button.picked { background:#e3d4ff; }
+  .panel .giveup { margin-top:8px; font-size:11px; opacity:.7; background:none; border:none; color:#5b3a55; text-decoration:underline; cursor:pointer; width:auto; display:inline; padding:0 }
+  .hint { margin-top:10px; font-size:11px; opacity:.55; }
+</style>
+</head>
+<body>
+<h1>TAMAGOTCHI AWS · ZOOM DIAL</h1>
+
+<div class="egg-wrap" id="egg" tabindex="0" aria-label="Egg device. Scroll, press Q/E or PageUp/PageDown to zoom.">
+  <div class="egg"></div>
+  <div class="screen-bezel">
+    <div class="screen" id="screen">
+      <canvas id="cv" width="96" height="96"></canvas>
+      <div class="dots" id="dots"><i></i><i></i><i></i><i></i></div>
+      <div class="icons" id="icons">
+        <button data-act="feed"     title="Feed">🍔</button>
+        <button data-act="quiz"     title="Quiz">❓</button>
+        <button data-act="clean"    title="Clean">🧹</button>
+        <button data-act="status"   title="Status">📊</button>
+        <button data-act="medicine" title="Medicine">💊</button>
+        <button data-act="sleep"    title="Sleep">💤</button>
+      </div>
+      <div class="menu" id="menu" role="dialog" aria-label="Lab menu">
+        <h2>🔬 LAB</h2>
+        <button data-lab="collection">Collection</button>
+        <button data-lab="exam">Exam Mode (10 Q)</button>
+        <button data-lab="settings">Settings</button>
+        <div id="settings" hidden>
+          <label><input type="checkbox" id="optSound" checked> Sound</label>
+          <label><input type="checkbox" id="optHaptic" checked> Haptics</label>
+        </div>
+        <button data-lab="close">← Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="dial" id="dial" aria-label="Zoom dial">
+    <svg viewBox="0 0 104 104" id="dialSvg"></svg>
+  </div>
+</div>
+
+<div class="panel" id="panel" tabindex="0" aria-live="polite"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   CONFIG
+   ===================================================================== */
+const NOTCH_PX = 60;        // accumulated wheel/touch delta needed for one notch
+const COOLDOWN_MS = 120;    // after a notch, ignore further input
+const IDLE_RESET_MS = 150;  // gap that resets the accumulator (new gesture)
+const NOTCH_DEG = 30;
+const LONGPRESS_MS = 500;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TRANS_MS = REDUCED ? 60 : 250;
+const LEVELS = ['SPACE', 'FIELD', 'PET', 'CELL'];
+const W = 96;               // logical canvas size
+
+/* =====================================================================
+   STATE
+   ===================================================================== */
+const S = {
+  level: 2,
+  locked: false,          // true while a quiz question is active
+  menuOpen: false,
+  xp: 35,
+  stats: [ {c:9,t:10}, {c:4,t:10}, {c:15,t:20}, {c:2,t:10}, {c:6,t:10} ], // D1..D5
+  poops: [ {x:20,y:74}, {x:70,y:80} ],
+  quiz: null, sleeping: false,
+  badges: [true,false,true,false,false],
+  sound: true, haptic: true,
+};
+const DOMAINS = ['Cloud Concepts', 'Security', 'Technology', 'Billing', 'Resilience'];
+const HEALTHY_AT = 0.7;
+const acc = i => S.stats[i].c / S.stats[i].t;
+const totalAcc = () => S.stats.reduce((a,s)=>a+s.c,0) / S.stats.reduce((a,s)=>a+s.t,0);
+const isSick = i => acc(i) < HEALTHY_AT;
+
+/* Placeholder question bank. First option is the correct one; options are shuffled when shown. */
+const BANK = [
+ [ ['Which is a benefit of cloud elasticity?','Scale resources with demand','Fixed hardware capacity','Buy servers upfront','Manual patching'],
+   ['Moving to the cloud shifts spending from capital to…','Operational expense','Capital expense','No expense','Tax credits'],
+   ['Paying only for what you consume is called…','On-demand pricing','A hardware lease','A perpetual license','Colocation'],
+   ['An AWS Region is…','A geographic area with multiple AZs','A single data center','A CDN edge node','A VPN tunnel'] ],
+ [ ['Which service manages users and permissions?','IAM','KMS','Route 53','SQS'],
+   ['Best practice for the root account?','Enable MFA, avoid daily use','Share it with the team','Create access keys for apps','Disable logging'],
+   ['Which service manages encryption keys?','KMS','CloudFront','Glue','Athena'],
+   ['Under shared responsibility, the customer secures…','Their data and IAM configuration','Physical data centers','The hypervisor','Region power supply'] ],
+ [ ['Which service provides object storage?','S3','EC2','RDS','VPC'],
+   ['Which service runs code without managing servers?','Lambda','EC2','EBS','Direct Connect'],
+   ['Which service provides managed relational databases?','RDS','S3','SNS','CloudTrail'],
+   ['Which provides resizable virtual servers?','EC2','IAM','Shield','Glacier'] ],
+ [ ['Which tool alerts you when spend passes a threshold?','AWS Budgets','AWS Config','Inspector','Artifact'],
+   ['Which tool visualizes past costs and usage?','Cost Explorer','CloudWatch Logs','Systems Manager','X-Ray'],
+   ['Which commitment lowers steady-state compute cost?','Savings Plans','Spot interruption','Elastic IPs','Bigger instances'],
+   ['Which support plan includes a Technical Account Manager?','Enterprise','Basic','Developer','Business'] ],
+ [ ['Which design survives an Availability Zone failure?','Multi-AZ deployment','Single instance','One large EBS volume','Manual backups only'],
+   ['Which service is a managed DNS?','Route 53','CloudFront','Macie','Cognito'],
+   ['Which service caches content at edge locations?','CloudFront','EFS','Redshift','CodeBuild'],
+   ['Which adds/removes instances automatically?','Auto Scaling','Snowball','Organizations','WAF'] ],
+];
+
+/* =====================================================================
+   AUDIO + HAPTIC
+   ===================================================================== */
+let actx = null;
+function audio() {
+  if (!S.sound) return null;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+  } catch { return null; }
+  return actx;
+}
+function tone(type, f0, f1, dur, vol, delay) {
+  const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + (delay || 0);
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.setValueAtTime(vol, t + dur * 0.7);          // hold, then cut: flat chiptune envelope
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(a.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol, freq, delay) {               // filtered noise burst (mechanical tick)
+  const a = audio(); if (!a) return;
+  const n = Math.max(1, Math.floor(a.sampleRate * dur)), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(), t = a.currentTime + (delay || 0);
+  src.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2; g.gain.value = vol;
+  src.connect(f).connect(g).connect(a.destination); src.start(t);
+}
+/** Tamagotchi-style melody: [[Hz, seconds], ...]; Hz 0 = rest. */
+function melody(notes, vol, type) {
+  let t = 0;
+  for (const [f, d] of notes) { if (f) tone(type || 'square', f, f, d * 0.92, vol || 0.05, t); t += d; }
+}
+const N = { C5:523, D5:587, E5:659, F5:698, G5:784, A5:880, B5:988, C6:1047, E6:1319, G6:1568, C4:262, G4:392, A4:440, E4:330 };
+const LV_NOTE = [N.C5, N.E5, N.G5, N.C6];             // each zoom level has its own pitch
+const clickSound = () => { noise(0.018, 0.25, 3200); tone('square', 2200, 900, 0.025, 0.04); };   // dial ratchet
+const zoomSound  = (level, dir) => { const f = LV_NOTE[level]; melody(dir > 0 ? [[f*0.75, 0.05], [f, 0.07]] : [[f*1.33, 0.05], [f, 0.07]], 0.05); };
+const bonkSound  = () => { tone('square', 180, 60, 0.12, 0.09); noise(0.06, 0.3, 300); };
+const goodSound  = () => melody([[N.C5, .07], [N.E5, .07], [N.G5, .07], [N.C6, .16]], 0.05);
+const badSound   = () => melody([[N.G4, .12], [N.E4, .12], [N.C4, .22]], 0.06, 'sawtooth');
+const beepSound  = () => tone('square', N.A5, N.A5, 0.06, 0.05);
+const menuSound  = () => melody([[N.E5, .06], [N.G5, .06], [N.C6, .1]], 0.05);
+const healSound  = () => melody([[N.C5, .08], [N.E5, .08], [N.G5, .08], [N.C6, .08], [N.G5, .08], [N.C6, .08], [N.E6, .08], [N.G6, .25]], 0.05);
+const feedSound  = () => melody([[N.G5, .07], [0, .04], [N.E5, .07], [0, .04], [N.G5, .07], [0, .04], [N.E5, .07]], 0.05);
+const cleanSound = () => { tone('square', 400, 1800, 0.15, 0.04); noise(0.15, 0.12, 5000); };
+const sleepSound = () => melody([[N.G5, .2], [N.E5, .2], [N.C5, .2], [N.G4, .4]], 0.04, 'triangle');
+const wakeSound  = () => melody([[N.C5, .08], [N.E5, .08], [N.G5, .08], [N.C6, .15]], 0.05);
+const examDone   = () => melody([[N.C5, .1], [N.C5, .1], [N.G5, .1], [N.G5, .1], [N.A5, .1], [N.A5, .1], [N.G5, .25]], 0.05);
+const haptic = ms => { if (S.haptic && navigator.vibrate) navigator.vibrate(ms); };
+
+/* =====================================================================
+   DIAL (SVG)
+   ===================================================================== */
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('dialSvg');
+function el(name, attrs, parent) {
+  const e = document.createElementNS(NS, name);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  (parent || svg).appendChild(e); return e;
+}
+const dialRot = el('g', { id: 'dialRot' });
+el('circle', { cx:52, cy:52, r:50, fill:'#c2528f' }, dialRot);
+// ridged edge: 36 ridges (every 10°)
+for (let i = 0; i < 36; i++) {
+  el('rect', { x:50.5, y:1, width:3, height:7, rx:1, fill: i % 3 === 0 ? '#fff6fb' : '#ffc4de',
+               transform:`rotate(${i*10} 52 52)` }, dialRot);
+}
+el('circle', { cx:52, cy:52, r:42, fill:'#ff9cc8', stroke:'#c2528f', 'stroke-width':2 }, dialRot);
+// arrow (chevron) pattern: 12 chevrons, one per notch, first one highlighted
+for (let i = 0; i < 12; i++) {
+  el('path', { d:'M47 14 L52 20 L57 14', fill:'none', stroke: i === 0 ? '#fff3a8' : '#fff6fb',
+               'stroke-width':2.2, 'stroke-linecap':'round', 'stroke-linejoin':'round',
+               transform:`rotate(${i*30} 52 52)` }, dialRot);
+}
+// arrow shafts between chevrons
+for (let i = 0; i < 12; i++) {
+  el('path', { d:'M52 22 L52 28', stroke:'#ffd1e6', 'stroke-width':1.6, 'stroke-linecap':'round',
+               transform:`rotate(${i*30} 52 52)` }, dialRot);
+}
+// static hub (long-press target), does not rotate
+const hub = el('g', { id:'hub' });
+el('circle', { cx:52, cy:52, r:17, fill:'#c2528f' }, hub);
+el('circle', { cx:52, cy:52, r:14, fill:'#ffb8d8', stroke:'#fff6fb', 'stroke-width':1.5 }, hub);
+el('text', { x:52, y:57, 'text-anchor':'middle', 'font-size':15, fill:'#fff' }, hub).textContent = '🔬';
+const hubRing = el('circle', { id:'hubRing', cx:52, cy:52, r:14, fill:'none', stroke:'#fff3a8', 'stroke-width':3,
+                  transform:'rotate(-90 52 52)' }, hub);
+
+const dialEl = document.getElementById('dial');
+let dialAngle = 0;   // committed angle (multiple of 30)
+let dragOffset = 0;  // live drag angle
+function paintDial() { dialRot.style.transform = `rotate(${dialAngle + dragOffset}deg)`; }
+
+/* =====================================================================
+   ZOOM CONTROL
+   ===================================================================== */
+const eggEl = document.getElementById('egg');
+const dotsEl = [...document.querySelectorAll('#dots i')];
+const iconsEl = document.getElementById('icons');
+let trans = null;
+
+function inputBlocked() { return S.locked || S.menuOpen; }
+
+function paintDots() { dotsEl.forEach((d, i) => d.classList.toggle('on', i === S.level)); }
+
+function bonk() {
+  eggEl.classList.remove('bonk'); void eggEl.offsetWidth; eggEl.classList.add('bonk');
+  bonkSound(); haptic(25);
+}
+
+/** One dial notch. dir: +1 = zoom in (scroll down), -1 = zoom out (scroll up). */
+function notch(dir) {
+  if (inputBlocked()) return false;
+  dialAngle += dir * NOTCH_DEG; paintDial();
+  clickSound(); haptic(10);
+  const next = S.level + dir;
+  if (next < 0 || next >= LEVELS.length) { bonk(); return true; }
+  trans = { from: S.level, to: next, dir, start: performance.now() };
+  S.level = next;
+  paintDial(); paintDots(); syncIcons();
+  setTimeout(() => zoomSound(S.level, dir), 30);
+  return true;
+}
+
+function syncIcons() {
+  iconsEl.classList.toggle('hide', S.level !== 2 || !!trans);
+  dialEl.classList.toggle('disabled', inputBlocked());
+}
+
+/* ---- wheel / touchpad ---- */
+const wheel = { acc: 0, last: 0, cooldownUntil: 0 };
+function lineHeightPx() { return 16; }
+eggEl.addEventListener('wheel', e => {
+  e.preventDefault();                           // page must not scroll while over the egg
+  if (inputBlocked()) return;
+  const now = performance.now();
+  if (now < wheel.cooldownUntil) { wheel.last = now; return; }   // swallow inertia during cooldown
+  if (now - wheel.last > IDLE_RESET_MS) wheel.acc = 0;           // a new gesture starts
+  wheel.last = now;
+  const mul = e.deltaMode === 1 ? lineHeightPx() : e.deltaMode === 2 ? 400 : 1;
+  const dy = e.deltaY * mul, dx = e.deltaX * mul;
+  const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx;              // dominant axis
+  if (Math.sign(d) !== Math.sign(wheel.acc)) wheel.acc = 0;      // direction change resets
+  wheel.acc += d;
+  if (Math.abs(wheel.acc) >= NOTCH_PX) {
+    const dir = wheel.acc > 0 ? 1 : -1;
+    wheel.acc = 0;
+    wheel.cooldownUntil = now + COOLDOWN_MS;
+    notch(dir);
+  }
+}, { passive: false });
+
+/* ---- touch swipe (up = scroll down = zoom in) ---- */
+const touch = { y: null, acc: 0, cooldownUntil: 0 };
+eggEl.addEventListener('touchstart', e => {
+  if (e.target.closest('#dial, button, .menu')) { touch.y = null; return; }
+  touch.y = e.touches[0].clientY; touch.acc = 0;
+}, { passive: true });
+eggEl.addEventListener('touchmove', e => {
+  if (touch.y == null) return;
+  e.preventDefault();
+  if (inputBlocked()) return;
+  const y = e.touches[0].clientY;
+  const now = performance.now();
+  touch.acc += touch.y - y; touch.y = y;
+  if (now < touch.cooldownUntil) { touch.acc = 0; return; }
+  if (Math.abs(touch.acc) >= NOTCH_PX) {
+    const dir = touch.acc > 0 ? 1 : -1;
+    touch.acc = 0; touch.cooldownUntil = now + COOLDOWN_MS;
+    notch(dir);
+  }
+}, { passive: false });
+eggEl.addEventListener('touchend', () => { touch.y = null; });
+
+/* ---- keyboard ---- */
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  let dir = 0;
+  if (e.key === 'e' || e.key === 'E' || e.key === 'PageDown') dir = 1;
+  else if (e.key === 'q' || e.key === 'Q' || e.key === 'PageUp') dir = -1;
+  else if (e.key === 'Escape' && S.menuOpen) { closeMenu(); return; }
+  if (!dir) return;
+  if (inputBlocked()) return;                   // let PageUp/PageDown scroll the text panel
+  e.preventDefault();
+  notch(dir);
+});
+
+/* ---- dial drag in a circle + long-press hub ---- */
+let drag = null;
+dialRot.addEventListener('pointerdown', e => {
+  if (inputBlocked()) return;
+  const r = dialEl.getBoundingClientRect();
+  drag = { cx: r.left + r.width/2, cy: r.top + r.height/2, id: e.pointerId, acc: 0 };
+  drag.prev = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+  dialRot.setPointerCapture(e.pointerId);
+  dialRot.classList.add('dragging');
+});
+dialRot.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx);
+  let d = (a - drag.prev) * 180 / Math.PI;
+  if (d > 180) d -= 360; if (d < -180) d += 360;
+  drag.prev = a; drag.acc += d; dragOffset += d;
+  while (Math.abs(drag.acc) >= NOTCH_DEG) {
+    const dir = drag.acc > 0 ? 1 : -1;
+    drag.acc -= dir * NOTCH_DEG;
+    dragOffset -= dir * NOTCH_DEG;              // notch() adds it to dialAngle
+    if (!notch(dir)) { dragOffset = 0; drag.acc = 0; break; }
+  }
+  paintDial();
+});
+function endDrag(e) {
+  if (!drag || (e && e.pointerId !== drag.id)) return;
+  drag = null; dragOffset = 0;
+  dialRot.classList.remove('dragging'); paintDial();
+}
+dialRot.addEventListener('pointerup', endDrag);
+dialRot.addEventListener('pointercancel', endDrag);
+
+let lp = null;
+hub.addEventListener('pointerdown', e => {
+  if (inputBlocked()) return;
+  e.stopPropagation();
+  hub.setPointerCapture(e.pointerId);
+  lp = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { lp = null; hubRing.classList.remove('press'); openMenu(); }, LONGPRESS_MS) };
+  hubRing.classList.add('press');
+});
+hub.addEventListener('pointermove', e => {
+  if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 8) cancelLP();
+});
+function cancelLP() { if (lp) { clearTimeout(lp.timer); lp = null; } hubRing.classList.remove('press'); }
+hub.addEventListener('pointerup', cancelLP);
+hub.addEventListener('pointercancel', cancelLP);
+
+/* =====================================================================
+   LAB MENU
+   ===================================================================== */
+const menuEl = document.getElementById('menu');
+function openMenu() { menuSound(); S.menuOpen = true; menuEl.classList.add('open'); syncIcons(); haptic(20); menuEl.querySelector('button').focus(); }
+function closeMenu() { S.menuOpen = false; menuEl.classList.remove('open'); document.getElementById('settings').hidden = true; syncIcons(); eggEl.focus(); }
+menuEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-lab]'); if (!b) return;
+  const k = b.dataset.lab; if (k !== 'close') beepSound();
+  if (k === 'close') closeMenu();
+  else if (k === 'settings') { const s = document.getElementById('settings'); s.hidden = !s.hidden; }
+  else if (k === 'collection') { closeMenu(); showCollection(); }
+  else if (k === 'exam') { closeMenu(); startQuiz(null, true); }
+});
+document.getElementById('optSound').addEventListener('change', e => S.sound = e.target.checked);
+document.getElementById('optHaptic').addEventListener('change', e => S.haptic = e.target.checked);
+
+/* =====================================================================
+   TEXT PANEL + QUIZ
+   ===================================================================== */
+const panel = document.getElementById('panel');
+function say(html) { panel.innerHTML = html; panel.scrollTop = 0; }
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function idleText() {
+  say(`<h3>Welcome to the lab</h3>
+    Scroll (touchpad / wheel) over the egg to zoom: down = in, up = out. Q/E or PageUp/PageDown also work.
+    Drag the dial in a circle, or swipe up/down on touch screens. Hold the dial center for 0.5s to open the Lab menu.<br><br>
+    <b>Levels:</b> Space → Field → Pet → Cell.<br>
+    In Field view, tap poop to clean it. In Cell view, tap a sick cell (with germs) to start a 3-question quiz for that domain.
+    While a question is open the dial is disabled; this panel stays scrollable.
+    <div class="hint">Exam Mode (Lab menu) asks 10 random questions with no feedback until the end. Sample questions are placeholders.</div>`);
+}
+
+function startQuiz(domain, exam) {
+  if (S.sleeping) wake();
+  const pool = domain == null ? BANK.flatMap((qs, d) => qs.map(q => ({ q, d }))) : BANK[domain].map(q => ({ q, d: domain }));
+  const n = exam ? 10 : 3;
+  S.quiz = { domain, exam: !!exam, n, items: shuffle(pool).slice(0, n), i: 0, correct: 0, answered: false, perDomain: [0,0,0,0,0], seen: [0,0,0,0,0] };
+  S.locked = true; syncIcons();
+  showQuestion();
+}
+function showQuestion() {
+  const Q = S.quiz, { q, d } = Q.items[Q.i];
+  Q.opts = shuffle(q.slice(1).map((t, i) => ({ t, ok: i === 0 })));
+  Q.answered = false;
+  say(`<div class="q"><h3>D${d+1} ${esc(DOMAINS[d])} · ${Q.exam ? 'Exam' : 'Question'} ${Q.i+1}/${Q.n}</h3>${esc(q[0])}
+    ${Q.opts.map((o, i) => `<button data-i="${i}">${esc(o.t)}</button>`).join('')}
+    <button class="giveup" data-giveup>give up</button></div>`);
+}
+panel.addEventListener('click', e => {
+  const Q = S.quiz; if (!Q) return;
+  if (e.target.closest('[data-giveup]')) { endQuiz(false, true); return; }
+  const b = e.target.closest('button[data-i]'); if (!b || Q.answered) return;
+  Q.answered = true;
+  const o = Q.opts[+b.dataset.i], d = Q.items[Q.i].d;
+  S.stats[d].t++; Q.seen[d]++;
+  if (o.ok) { S.stats[d].c++; Q.correct++; Q.perDomain[d]++; S.xp += 10; }
+  if (Q.exam) { beepSound(); b.classList.add('picked'); }      // no feedback until the end
+  else {
+    o.ok ? goodSound() : badSound();
+    b.classList.add(o.ok ? 'ok' : 'bad');
+    if (!o.ok) panel.querySelectorAll('button[data-i]').forEach((x, i) => Q.opts[i].ok && x.classList.add('ok'));
+  }
+  setTimeout(() => { Q.i++; Q.i < Q.n ? showQuestion() : endQuiz(true); }, Q.exam ? 350 : 900);
+});
+function endQuiz(finished, gaveUp) {
+  const Q = S.quiz; S.quiz = null; S.locked = false; syncIcons();
+  if (gaveUp) { say('<h3>Quiz cancelled</h3>No changes.'); return; }
+  noteBadges();
+  if (Q.exam) { examDone();
+    say(`<h3>Exam result: ${Q.correct}/${Q.n} (${Math.round(Q.correct/Q.n*100)}%)</h3>`
+      + Q.seen.map((n,i)=> n ? `D${i+1} ${DOMAINS[i]}: ${Q.perDomain[i]}/${n}` : '').filter(Boolean).join('<br>')
+      + `<br><br>Total accuracy: ${Math.round(totalAcc()*100)}%`);
+    return;
+  }
+  let msg = `You got ${Q.correct}/3.`;
+  if (Q.domain != null) {
+    if (Q.correct >= 2) {
+      const s = S.stats[Q.domain]; s.c = Math.max(s.c, Math.ceil(0.8 * s.t));
+      msg += ` D${Q.domain+1} cell is healthy again! ✨`; noteBadges(); setTimeout(healSound, 200);
+    } else msg += ` D${Q.domain+1} cell is still sick. Try again.`;
+  }
+  say(`<h3>Quiz complete</h3>${msg}<br>Total accuracy: ${Math.round(totalAcc()*100)}%`);
+}
+
+function noteBadges() { S.stats.forEach((_, i) => { if (!isSick(i)) S.badges[i] = true; }); }
+
+function showCollection() {
+  noteBadges();
+  say(`<h3>Collection</h3>Badges earned by getting a domain cell healthy (accuracy ≥ ${HEALTHY_AT*100}%).<br><br>`
+    + DOMAINS.map((n,i)=>`${S.badges[i] ? '🏅' : '🔒'} D${i+1} ${n}`).join('<br>')
+    + `<br><br>${S.badges.filter(Boolean).length}/5 collected.`);
+}
+
+function wake() { S.sleeping = false; }
+
+/* icon actions */
+iconsEl.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || inputBlocked()) return;
+  const a = b.dataset.act;
+  if (a === 'quiz') { beepSound(); startQuiz(null); }
+  else if (a === 'feed') { feedSound(); S.xp += 2; say('<h3>Feed</h3>Nom nom. +2 XP.'); }
+  else if (a === 'clean') { cleanSound(); S.poops.length = 0; say('<h3>Clean</h3>All clean. (You can also tap poop in Field view.)'); }
+  else if (a === 'medicine') { beepSound(); say('<h3>Medicine</h3>Sick cells need quiz practice: zoom into Cell view and tap a germy cell.'); }
+  else if (a === 'sleep') { S.sleeping = !S.sleeping; S.sleeping ? sleepSound() : wakeSound(); say(S.sleeping ? '<h3>Sleep</h3>Zzz… Press 💤 again to wake. Sleeping slowly gives XP.' : '<h3>Sleep</h3>Good morning!'); }
+  else if (a === 'status') { beepSound();
+    say(`<h3>Status</h3>Planet level ${Math.floor(S.xp/100)+1}, XP ${S.xp%100}/100<br>Total accuracy ${Math.round(totalAcc()*100)}%<br>`
+      + S.stats.map((s,i)=>`D${i+1} ${DOMAINS[i]}: ${Math.round(acc(i)*100)}% ${isSick(i)?'🦠':'💚'}`).join('<br>'));
+  }
+});
+
+/* =====================================================================
+   RENDERING (96x96 logical pixels)
+   ===================================================================== */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'); off.width = off.height = W; const octx = off.getContext('2d');
+const small = document.createElement('canvas'); const sctx = small.getContext('2d');
+const dither = (() => { const c = document.createElement('canvas'); c.width = c.height = 2; const x = c.getContext('2d');
+  x.fillStyle = '#5b3a55'; x.fillRect(0,0,1,1); x.fillRect(1,1,1,1); return c; })();
+const INK = '#5b3a55', INK2 = '#c08bb8', LCD = '#fff1f5';
+
+const R = (c, x, y, w, h, col) => { c.fillStyle = col; c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+function blob(c, cx, cy, rx, ry, col) {
+  for (let dy = -ry; dy <= ry; dy++) {
+    const w = Math.round(rx * Math.sqrt(1 - (dy*dy) / (ry*ry + 0.01)));
+    R(c, cx - w, cy + dy, w * 2 + 1, 1, col);
+  }
+}
+function text(c, s, x, y, col, align) {
+  c.font = 'bold 7px monospace'; c.textBaseline = 'top'; c.textAlign = align || 'left'; c.fillStyle = col || INK; c.fillText(s, x, y);
+}
+function pet(c, cx, cy, k, t, mood) {
+  const bob = Math.round(Math.sin(t / 400) * k * 0.6);
+  blob(c, cx, cy + bob, 6*k, 6*k, INK);
+  blob(c, cx, cy + bob, 5*k, 5*k, '#ffc2d6');
+  blob(c, cx - 1.5*k, cy + bob - 2.5*k, k, k*0.7, '#ffe3ee');
+  const blink = S.sleeping || (t % 3000) < 120;
+  const ey = cy + bob - k, ex = 2*k;
+  if (blink) { R(c, cx-ex-k/2, ey+k/2, k, 1, INK); R(c, cx+ex-k/2, ey+k/2, k, 1, INK); }
+  else { R(c, cx-ex-k/2, ey, Math.max(1,k), Math.max(1,k*1.4), INK); R(c, cx+ex-k/2, ey, Math.max(1,k), Math.max(1,k*1.4), INK); }
+  R(c, cx - k, cy + bob + 2*k, 2*k, Math.max(1, k/2), INK);
+  const ch = Math.max(1, k * 1.2);   // blush cheeks
+  R(c, cx - 4*k, cy + bob + k*0.6, ch + 1, ch, '#ff7fa8'); R(c, cx + 3*k - 1, cy + bob + k*0.6, ch + 1, ch, '#ff7fa8');
+  // feet + antenna
+  R(c, cx - 3*k, cy + bob + 5*k, 2*k, k, INK); R(c, cx + k, cy + bob + 5*k, 2*k, k, INK);
+  R(c, cx, cy + bob - 7*k, 1, k, INK); R(c, cx - 1, cy + bob - 8*k, 3, k, INK);
+}
+function hourFrac() { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
+const isNight = () => { const h = hourFrac(); return h < 6 || h >= 19; };
+function weather() { const slot = Math.floor(Date.now() / 600000); const r = Math.sin(slot * 12.9898) * 43758.5453; const v = r - Math.floor(r);
+  return v < 0.5 ? 'sun' : v < 0.8 ? 'cloud' : 'rain'; }
+const STARS = Array.from({length: 24}, (_, i) => [(i * 37 + 11) % 94 + 1, (i * 53 + 7) % 90 + 1]);
+
+/* cell layout (centered in pet body) */
+const CELLS = [ [34,36], [62,36], [30,58], [66,58], [48,72] ];
+const CELL_R = 9;
+
+const VIEWS = [
+  function space(c, t) {            // 0
+    R(c, 0, 0, W, W, '#4f3f86');
+    STARS.forEach(([x, y], i) => R(c, x, y, 1, 1, (Math.floor(t / 500) + i) % 5 === 0 ? INK2 : LCD));
+    blob(c, 48, 50, 22, 22, LCD); blob(c, 48, 50, 19, 19, '#bfeccf');
+    blob(c, 40, 44, 5, 3, INK2); blob(c, 56, 58, 6, 4, INK2);
+    R(c, 20, 52, 56, 1, LCD);       // ring
+    R(c, 45, 26, 6, 4, LCD); R(c, 46, 23, 4, 3, LCD); R(c, 47, 20 + (Math.floor(t/600)%2), 2, 2, LCD); // home
+    const d = new Date(), pad = n => String(n).padStart(2, '0');
+    text(c, `${pad(d.getHours())}:${pad(d.getMinutes())}`, 3, 3, LCD);
+    text(c, `LV${Math.floor(S.xp/100)+1}`, 93, 3, LCD, 'right');
+    R(c, 3, 84, 40, 4, LCD); R(c, 4, 85, 38, 2, INK); R(c, 4, 85, 38 * (S.xp % 100) / 100, 2, LCD);
+    text(c, `ACC ${Math.round(totalAcc()*100)}%`, 93, 80, LCD, 'right');
+  },
+  function field(c, t) {            // 1
+    const night = isNight(), wx = weather();
+    R(c, 0, 0, W, W, night ? '#6d5cb0' : '#d9f1ff');
+    if (night) { STARS.slice(0, 10).forEach(([x, y]) => R(c, x, y % 40, 1, 1, LCD)); blob(c, 78, 12, 5, 5, LCD); blob(c, 80, 11, 4, 4, '#6d5cb0'); }
+    else if (wx !== 'rain') { blob(c, 78, 12, 5, 5, INK2); }
+    if (wx !== 'sun') { [[14,10],[50,18]].forEach(([x, y]) => { const o = (t / 400 + x) % 120 - 12; blob(c, o, y, 8, 3, night ? INK2 : '#bfeccf'); }); }
+    R(c, 0, 56, W, 40, night ? '#9f8bd0' : '#bfeccf');
+    for (let x = 2; x < W; x += 6) R(c, x, 60 + (x * 7) % 30, 1, 2, night ? INK : INK2);
+    if (wx === 'rain') for (let i = 0; i < 18; i++) R(c, (i * 17 + t / 25) % W, (i * 29 + t / 8) % W, 1, 3, night ? LCD : INK2);
+    S.poops.forEach(p => { blob(c, p.x, p.y, 4, 2, INK); R(c, p.x - 1, p.y - 4, 3, 2, INK); R(c, p.x, p.y - 6, 1, 2, INK);
+                           if (Math.floor(t / 400) % 2) R(c, p.x + 5, p.y - 5, 1, 2, night ? LCD : INK2); });
+    const px = 48 + Math.sin(t / 2500) * 26;
+    pet(c, px, 54 + Math.sin(t / 900) * 3, 1.3, t);
+    text(c, night ? 'NIGHT' : wx.toUpperCase(), 3, 3, night ? LCD : INK);
+  },
+  function petView(c, t) {          // 2
+    R(c, 0, 0, W, W, isNight() ? '#bfeccf' : LCD);
+    R(c, 0, 68, W, 28, '#bfeccf');
+    pet(c, 48, 42, 3.2, t);
+  },
+  function cell(c, t) {             // 3
+    R(c, 0, 0, W, W, LCD);
+    blob(c, 48, 50, 42, 42, INK); blob(c, 48, 50, 40, 40, '#ffd6e6');
+    CELLS.forEach(([x, y], i) => {
+      const a = acc(i), sick = isSick(i), pulse = Math.sin(t / 400 + i) > 0 ? 1 : 0;
+      const rr = CELL_R + (sick ? 0 : pulse);
+      const glow = a >= 0.9 ? 3 : a >= 0.8 ? 2 : a >= HEALTHY_AT ? 1 : 0;
+      if (glow) for (let g = glow; g > 0; g--) blob(c, x, y, rr + g * 2, rr + g * 2, g % 2 ? '#ffe6a8' : '#fffbe0');
+      blob(c, x, y, rr, rr, INK);
+      blob(c, x, y, rr - 2, rr - 2, sick ? '#d4e6a8' : '#fffbe0');
+      if (!sick) blob(c, x + 4, y - 5, 1, 1, '#fff');
+      if (sick) {                    // germs orbit the edge, drawn under the text
+        for (let k = 0; k < 3; k++) {
+          const ang = t / 700 + k * 2.1 + i, gx = x + Math.cos(ang) * 6.5, gy = y + Math.sin(ang) * 6.5;
+          R(c, gx - 1, gy - 1, 3, 3, INK); R(c, gx, gy - 2, 1, 5, INK); R(c, gx - 2, gy, 5, 1, INK);
+        }
+      }
+      text(c, `D${i + 1}`, x, y - 6, INK, 'center');
+      text(c, `${Math.round(a * 100)}`, x, y + 1, INK, 'center');
+    });
+  },
+];
+
+function drawLevel(c, level, t) {
+  VIEWS[level](c, t);
+  if (S.sleeping) {
+    c.globalAlpha = 0.35; R(c, 0, 0, W, W, INK); c.globalAlpha = 1;
+    const z = Math.floor(t / 700) % 3;
+    for (let i = 0; i <= z; i++) text(c, 'z', 66 + i * 6, 30 - i * 7, LCD);
+  }
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);          // schedule first so one bad frame can't stop the loop
+  const t = now;
+  if (trans && now - trans.start >= TRANS_MS) { trans = null; syncIcons(); }
+  if (!trans) {
+    drawLevel(ctx, S.level, t);
+  } else {
+    const p = Math.min(1, Math.max(0, (now - trans.start) / TRANS_MS));
+    const first = p < 0.5;
+    const q = first ? p * 2 : (1 - p) * 2;                 // 0 → 1 → 0 : pixelation amount
+    drawLevel(octx, first ? trans.from : trans.to, t);
+    const block = 1 + Math.round(q * 9);                   // mosaic block size
+    const n = Math.ceil(W / block);
+    small.width = small.height = n;
+    sctx.imageSmoothingEnabled = true; sctx.drawImage(off, 0, 0, n, n);
+    const zoomIn = trans.dir > 0;
+    const sc = first ? (zoomIn ? 1 + q * 0.5 : 1 - q * 0.3) : (zoomIn ? 1 - q * 0.3 : 1 + q * 0.5);
+    ctx.save();
+    ctx.fillStyle = INK; ctx.fillRect(0, 0, W, W);
+    ctx.translate(W/2, W/2); ctx.scale(sc, sc); ctx.translate(-W/2, -W/2);
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(small, 0, 0, n, n, 0, 0, n * block, n * block);
+    ctx.restore();
+    ctx.globalAlpha = q * 0.6; ctx.fillStyle = ctx.createPattern(dither, 'repeat'); ctx.fillRect(0, 0, W, W); ctx.globalAlpha = 1;
+  }
+}
+
+/* canvas taps: clean poop (Field), pick a sick cell (Cell) */
+cv.addEventListener('click', e => {
+  if (inputBlocked() || trans) return;
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * W;
+  if (S.level === 1) {
+    const i = S.poops.findIndex(p => Math.abs(p.x - x) < 8 && Math.abs(p.y - 2 - y) < 9);
+    if (i >= 0) { S.poops.splice(i, 1); S.xp += 5; cleanSound(); say('<h3>Clean</h3>Poop cleaned. +5 XP.'); }
+  } else if (S.level === 3) {
+    const i = CELLS.findIndex(([cx, cy]) => Math.hypot(cx - x, cy - y) <= CELL_R + 3);
+    if (i < 0) return;
+    if (isSick(i)) { beepSound(); startQuiz(i); }
+    else say(`<h3>D${i+1} ${esc(DOMAINS[i])}</h3>This cell is healthy (${Math.round(acc(i)*100)}%).`);
+  }
+});
+setInterval(() => { if (S.sleeping) S.xp += 1; }, 10000);
+setInterval(() => { if (S.poops.length < 4) S.poops.push({ x: 12 + Math.random() * 72, y: 66 + Math.random() * 20 }); }, 30000);
+
+/* init */
+paintDial(); paintDots(); syncIcons(); idleText();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
